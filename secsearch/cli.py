@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from secsearch import companies as cos
-from secsearch import edgar
+from secsearch import edgar, parse
 from secsearch.http import PROJECT_USER_AGENT, MissingUserAgent, RateLimitedClient
 
 
@@ -49,6 +49,24 @@ def _download(args: argparse.Namespace) -> int:
     return 1 if failed else 0
 
 
+def _parse(args: argparse.Namespace) -> int:
+    data_dir = Path(args.data_dir)
+    if not parse.raw_sidecars(data_dir):
+        print(f"No downloaded filings in {data_dir / 'raw'}: run `secsearch download` first", file=sys.stderr)
+        return 2
+
+    def progress(i: int, total: int, record: dict | None, error: str | None) -> None:
+        if error or i == total or i % 25 == 0:
+            print(f"[{i:>4}/{total}] {'FAILED ' + error if error else 'parsed'}", flush=True)
+
+    records = parse.parse_corpus(data_dir, workers=args.workers, force=args.force, progress=progress)
+    print(f"\n{'Item':<5} {'by Item':>8} {'by title':>9} {'pointer':>8} {'missing':>8}")
+    for item, c in parse.coverage(records).items():
+        print(f"{item:<5} {c['item']:>8} {c['title']:>9} {c['by_reference']:>8} {c['missing']:>8}")
+    print(f"{len(records)} filings parsed into {data_dir / 'sections'}")
+    return 0 if len(records) == len(parse.raw_sidecars(data_dir)) else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="secsearch", description=__doc__)
     p.add_argument("-v", "--verbose", action="store_true", help="debug logging")
@@ -62,6 +80,12 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--data-dir", default="data", help="data folder (default ./data)")
     d.add_argument("--refresh", action="store_true", help="re-read filing histories even if cached")
     d.set_defaults(func=_download)
+
+    s = sub.add_parser("parse", help="split downloaded 10-Ks into sections (Items 1, 1A, 7, 7A)")
+    s.add_argument("--data-dir", default="data", help="data folder (default ./data)")
+    s.add_argument("--workers", type=int, default=None, help="parallel processes (default: CPUs, max 8)")
+    s.add_argument("--force", action="store_true", help="re-parse filings already parsed")
+    s.set_defaults(func=_parse)
     return p
 
 
