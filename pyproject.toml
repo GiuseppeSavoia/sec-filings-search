@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sec-filings-search"
+version = "0.1.0"
+description = "Deterministic full-text search over S&P 500 10-K filings (BM25 from scratch, no LLMs)."
+requires-python = ">=3.10"
+dependencies = ["requests>=2.28"]
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[project.scripts]
+secsearch = "secsearch.cli:main"
+
+[tool.setuptools]
+packages = ["secsearch"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
