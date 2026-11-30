@@ -189,3 +189,7 @@ pytest
 
 Filings come from the SEC's public EDGAR system. The S&P 500 membership and sectors come from Wikipedia.
 Downloaded data stays in `data/`, which is not tracked by git.
+
+## License
+
+MIT, see [LICENSE](LICENSE). The filings themselves are public documents published by the SEC.
