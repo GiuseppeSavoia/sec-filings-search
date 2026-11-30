@@ -36,6 +36,7 @@ INDEX_URL = "https://www.sec.gov/Archives/edgar/data/{cik}/{folder}/{acc}-index.
 ANNUAL_FORM = "10-K"
 SUBMISSIONS_MAX_AGE_DAYS = 7   # the filing history changes; filing documents never do
 META_VERSION = 2               # bump when the sidecar fields change: older sidecars are rebuilt from disk
+MANIFEST_DEPTH = 40            # past 10-Ks searched for the filings named in a manifest
 
 _DEI_FY = re.compile(r"<ix:nonNumeric\b[^>]*\bname=[\"']dei:DocumentFiscalYearFocus[\"'][^>]*>(.*?)</ix:nonNumeric>",
                      re.I | re.S)
@@ -167,20 +168,48 @@ def download_filing(client: RateLimitedClient, company: Company, f: Filing, raw_
 
 
 def download_company(client: RateLimitedClient, company: Company, n: int, data_dir: Path,
-                     submissions_max_age_days: float | None = SUBMISSIONS_MAX_AGE_DAYS) -> list[dict]:
-    """The latest `n` 10-Ks of a company, downloaded or read from the cache."""
-    filings = list_company_reports(client, company, n, data_dir / "raw" / "submissions", submissions_max_age_days)
+                     submissions_max_age_days: float | None = SUBMISSIONS_MAX_AGE_DAYS,
+                     accessions: set[str] | None = None) -> list[dict]:
+    """The latest `n` 10-Ks of a company, downloaded or read from the cache. With `accessions`, exactly those
+    filings instead (a pinned manifest), whatever their age."""
+    depth = MANIFEST_DEPTH if accessions is not None else n
+    filings = list_company_reports(client, company, depth, data_dir / "raw" / "submissions", submissions_max_age_days)
+    if accessions is not None:
+        filings = [f for f in filings if f.accession in accessions]
     return [download_filing(client, company, f, data_dir / "raw") for f in filings]
+
+
+def write_manifest(data_dir: Path, path: Path) -> list[dict]:
+    """Pin the downloaded filings (ticker, accession, fiscal year) to a JSON file, so the corpus can be rebuilt."""
+    rows = []
+    for sidecar in sorted((data_dir / "raw").glob("*/*.json")):
+        if sidecar.parent.name == "submissions":
+            continue
+        meta = json.loads(sidecar.read_text())
+        rows.append({"ticker": meta["ticker"], "accession": meta["accession"], "fiscal_year": meta["fiscal_year"]})
+    rows.sort(key=lambda r: (r["ticker"], r["fiscal_year"], r["accession"]))
+    lines = ",\n".join("  " + json.dumps(r) for r in rows)              # one filing per line: readable diffs
+    path.write_text('{"filings": [\n' + lines + "\n]}\n")
+    return rows
+
+
+def read_manifest(path: Path) -> dict[str, set[str]]:
+    """{ticker: accessions} from a manifest written by `write_manifest`."""
+    out: dict[str, set[str]] = {}
+    for row in json.loads(path.read_text())["filings"]:
+        out.setdefault(row["ticker"], set()).add(row["accession"])
+    return out
 
 
 def download_all(client: RateLimitedClient, companies: list[Company], n: int, data_dir: Path,
                  submissions_max_age_days: float | None = SUBMISSIONS_MAX_AGE_DAYS,
-                 progress=None) -> dict[str, list[dict]]:
+                 progress=None, manifest: dict[str, set[str]] | None = None) -> dict[str, list[dict]]:
     """Download every company; one failing company is logged and skipped, not fatal."""
     out: dict[str, list[dict]] = {}
     for i, company in enumerate(companies, 1):
         try:
-            out[company.ticker] = download_company(client, company, n, data_dir, submissions_max_age_days)
+            pinned = None if manifest is None else manifest.get(company.ticker, set())
+            out[company.ticker] = download_company(client, company, n, data_dir, submissions_max_age_days, pinned)
         except (HttpError, ValueError) as exc:
             logger.error("%s: download failed: %s", company.ticker, exc)
             out[company.ticker] = []

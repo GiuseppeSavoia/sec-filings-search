@@ -155,3 +155,19 @@ def test_404_on_submissions_raises(make_client, tmp_path):
     client, _ = make_client({})
     with pytest.raises(HttpError):
         edgar.list_annual_reports(client, CIK, 1, tmp_path)
+
+
+def test_manifest_pins_exact_filings(make_client, routes, tmp_path):
+    client, _ = make_client(routes)
+    edgar.download_company(client, COMPANY, 3, tmp_path)
+    lock = tmp_path / "filings.lock.json"
+    rows = edgar.write_manifest(tmp_path, lock)
+    assert [(r["fiscal_year"], r["accession"]) for r in rows] == [
+        (2022, "0001234567-23-000010"), (2023, "0001234567-24-000010"), (2024, "0001234567-25-000010")]
+    assert edgar.read_manifest(lock) == {"TST": {r["accession"] for r in rows}}
+
+    # a fresh folder gets exactly the pinned filings, even an older one that `--years 1` would skip
+    pinned = {"TST": {"0001234567-23-000010"}}
+    out = edgar.download_all(client, [COMPANY], 1, tmp_path / "fresh", manifest=pinned)
+    assert [m["accession"] for m in out["TST"]] == ["0001234567-23-000010"]
+    assert edgar.download_all(client, [COMPANY], 1, tmp_path / "none", manifest={})["TST"] == []

@@ -124,3 +124,30 @@ def test_cli_index_and_search(tmp_path, capsys):
 def test_bold_marks_spans():
     assert cli._bold("a debt b", [(2, 6)], 0, True) == "a \033[1mdebt\033[0m b"
     assert cli._bold("a debt b", [(2, 6)], 0, False) == "a debt b"
+
+
+def test_cli_build_runs_every_step(tmp_path, monkeypatch, capsys):
+    import json
+
+    from tests.conftest import FIXTURES
+
+    def fake_download(args):                      # the network step is replaced by one fixture filing
+        folder = tmp_path / "raw" / "TST"
+        folder.mkdir(parents=True)
+        (folder / "a-1.htm").write_bytes((FIXTURES / "tenk_standard.htm").read_bytes())
+        meta = {"ticker": "TST", "company": "Test Co", "sector": "Energy", "fiscal_year": 2024,
+                "filing_date": "2025-02-01", "accession": "a-1", "document_file": "a-1.htm",
+                "document_url": "https://example.test/a-1.htm"}
+        (folder / "a-1.json").write_text(json.dumps(meta))
+        return 0
+
+    monkeypatch.setattr(cli, "_download", fake_download)
+    assert cli.main(["build", "--workers", "1", "--data-dir", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert out.index("== download ==") < out.index("== parse ==") < out.index("== chunk ==") < out.index("== index ==")
+    assert cli.main(["search", "widgets", "--data-dir", str(tmp_path)]) == 0
+    assert "TST | Test Co | Energy | FY2024" in capsys.readouterr().out
+
+    monkeypatch.setattr(cli, "_download", lambda args: 2)
+    assert cli.main(["build", "--data-dir", str(tmp_path)]) == 2
+    assert "stopped at `download`" in capsys.readouterr().err
