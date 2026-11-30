@@ -37,7 +37,7 @@ from secsearch.http import write_atomic
 
 logger = logging.getLogger(__name__)
 
-PARSER_VERSION = 1   # bump when the output changes: parsed files of an older version are rebuilt
+PARSER_VERSION = 2  # bump when the output changes: parsed files of an older version are rebuilt
 
 TARGET_ITEMS = ("1", "1A", "7", "7A")
 ITEM_TITLES = {"1": "Business", "1A": "Risk Factors", "7": "Management's Discussion and Analysis",
@@ -275,7 +275,7 @@ def title_kind(text: str) -> tuple[str, str] | None:
 
 _REFERENCE = re.compile(
     r"incorporated\s+(?:herein\s+)?by\s+reference|\brefer(?:ence\s+is\s+made)?\s+to\b|\bsee\b|"
-    r"\bis\s+(?:included|contained|presented|set\s+forth|discussed|provided)\b|\bappears?\s+(?:in|on|under)\b|"
+    r"\b(?:is|are)\s+(?:included|contained|presented|set\s+forth|discussed|provided)\b|\bappears?\s+(?:in|on|under)\b|"
     r"can\s+be\s+found",
     re.I,
 )

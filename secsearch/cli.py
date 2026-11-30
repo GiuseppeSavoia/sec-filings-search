@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from secsearch import companies as cos
-from secsearch import edgar, parse
+from secsearch import chunk, edgar, parse
 from secsearch.http import PROJECT_USER_AGENT, MissingUserAgent, RateLimitedClient
 
 
@@ -67,6 +67,22 @@ def _parse(args: argparse.Namespace) -> int:
     return 0 if len(records) == len(parse.raw_sidecars(data_dir)) else 1
 
 
+def _chunk(args: argparse.Namespace) -> int:
+    data_dir = Path(args.data_dir)
+    if not any((data_dir / "sections").glob("*/*.json")):
+        print(f"No parsed filings in {data_dir / 'sections'}: run `secsearch parse` first", file=sys.stderr)
+        return 2
+    try:
+        s = chunk.build_chunks(data_dir)
+    except ValueError as exc:
+        print(exc, file=sys.stderr)
+        return 2
+    print(f"{s['chunks']} chunks from {s['filings']} filings in {data_dir / 'chunks.jsonl'}")
+    print(f"words: median {s['words_median']}, max {s['words_max']}; under {chunk.MIN_WORDS}: {s['under_min']}, "
+          f"over {chunk.MAX_WORDS}: {s['over_max']}; distinct texts: {s['distinct_texts']}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="secsearch", description=__doc__)
     p.add_argument("-v", "--verbose", action="store_true", help="debug logging")
@@ -86,6 +102,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--workers", type=int, default=None, help="parallel processes (default: CPUs, max 8)")
     s.add_argument("--force", action="store_true", help="re-parse filings already parsed")
     s.set_defaults(func=_parse)
+
+    c = sub.add_parser("chunk", help="split parsed sections into ~200-400 word passages (data/chunks.jsonl)")
+    c.add_argument("--data-dir", default="data", help="data folder (default ./data)")
+    c.set_defaults(func=_chunk)
     return p
 
 

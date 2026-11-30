@@ -155,6 +155,9 @@ def test_short_pointer_without_title_is_kept_flagged():
     s = split_sections(lines, ("7A",)).sections["7A"]
     assert s.by_reference and s.words == 10
 
+    lines[1] = Line("Quantitative and qualitative disclosures about market risk are set forth under Market Risk.")
+    assert split_sections(lines, ("7A",)).sections["7A"].by_reference
+
 
 def test_title_inside_another_section_keeps_the_pointer():
     lines = [Line("Item 7. Management's Discussion and Analysis")]
