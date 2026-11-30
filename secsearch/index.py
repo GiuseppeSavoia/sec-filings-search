@@ -152,6 +152,34 @@ class BM25:
         return np.asarray(self.weights[:, ids] @ (self.idf[ids] * qtf)).ravel()
 
 
+class TfIdf:
+    """Baseline: cosine similarity of TF-IDF vectors, with sublinear tf.
+
+        w(t, d) = (1 + ln tf(t, d)) * idf(t),  idf(t) = ln(N / df(t)),  rows L2-normalized
+
+    The query vector is qtf * idf; its own norm does not change the ranking and is left out.
+    """
+
+    name = "TF-IDF"
+
+    def __init__(self, index: Index):
+        self.index = index
+        n = index.n_docs
+        self.idf = np.log(n / np.maximum(index.df, 1))
+        w = index.tf.tocsr(copy=True).astype(np.float64)
+        w.data = (1 + np.log(w.data)) * self.idf[w.indices]
+        norms = np.sqrt(np.asarray(w.multiply(w).sum(axis=1)).ravel())
+        rows = np.repeat(np.arange(n), np.diff(w.indptr))
+        w.data /= np.maximum(norms[rows], 1e-12)
+        self.weights = w.tocsc()
+
+    def scores(self, terms: list[str]) -> np.ndarray:
+        ids, qtf = self.index.query_terms(terms)
+        if len(ids) == 0:
+            return np.zeros(self.index.n_docs)
+        return np.asarray(self.weights[:, ids] @ (self.idf[ids] * qtf)).ravel()
+
+
 def build_index(data_dir: Path) -> Index:
     """Index data/chunks.jsonl and save it to data/index/."""
     index = Index.build(load_chunks(data_dir))
