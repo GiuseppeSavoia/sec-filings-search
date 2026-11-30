@@ -9,6 +9,7 @@ from pathlib import Path
 
 from secsearch import companies as cos
 from secsearch import chunk, edgar, evaluate, parse
+from secsearch import diff as yoy
 from secsearch import search as srch
 from secsearch.index import BM25, Index, StaleIndex, build_index
 from secsearch.http import PROJECT_USER_AGENT, MissingUserAgent, RateLimitedClient
@@ -155,6 +156,73 @@ def _evaluate(args: argparse.Namespace) -> int:
     return 0
 
 
+def _paint(text: str, code: str, on: bool) -> str:
+    return f"\033[{code}m{text}\033[0m" if on else text
+
+
+def _inline(runs: list[tuple[str, str]], color: bool) -> str:
+    """Word-level edits in one line: removed words in red and added in green, or [-...-] and {+...+}."""
+    parts = []
+    for op, words in runs:
+        if op == "=":
+            parts.append(words)
+        elif color:
+            parts.append(_paint(words, "31;9" if op == "-" else "32", True))
+        else:
+            parts.append(f"[-{words}-]" if op == "-" else f"{{+{words}+}}")
+    return " ".join(parts)
+
+
+def _diff(args: argparse.Namespace) -> int:
+    try:
+        item = srch.resolve_section(args.section)
+        d = yoy.diff_years(Path(args.data_dir), args.ticker, args.old, args.new, item)
+    except ValueError as exc:
+        print(exc, file=sys.stderr)
+        return 2
+    color = sys.stdout.isatty()
+    o, n = d.old_meta, d.new_meta
+    print(f"{d.ticker} | {n.get('company')} | Item {item} {parse.ITEM_TITLES[item]}: "
+          f"FY{o['fiscal_year']} (filed {o['filing_date']}) -> FY{n['fiscal_year']} (filed {n['filing_date']})")
+    print(f"{len(d.of('added'))} new, {len(d.of('removed'))} removed, {len(d.of('changed'))} changed paragraphs; "
+          f"{d.unchanged} unchanged, {d.restructured} only split, merged or moved, "
+          f"{d.years_only} with only the year rolled forward")
+    print(f"old: {o['document_url']}\nnew: {n['document_url']}")
+    if args.summary:
+        return 0
+    limit = args.max or None
+
+    def block(title: str, changes: list, show) -> None:
+        if not changes:
+            return
+        more = f", first {limit}" if limit and len(changes) > limit else ""
+        print(f"\n=== {title} ({len(changes)}{more}) ===")
+        heading = None
+        for c in changes[:limit]:
+            if c.heading != heading:
+                heading = c.heading
+                print(f"\n[{heading or 'no heading'}]")
+            show(c)
+
+    block("NEW", d.of("added"), lambda c: print(_paint("+ " + c.new.text, "32", color)))
+    block("REMOVED", d.of("removed"), lambda c: print(_paint("- " + c.old.text, "31", color)))
+
+    def changed(c) -> None:
+        if c.old is None or c.new is None:
+            print("  ~ paragraph split, merged or moved; sentences that changed:")
+        else:
+            print(f"  ~ similarity {c.similarity:.2f}")
+        for old, new in c.edits:
+            if old is None:
+                print(_paint("  + " + new, "32", color))
+            elif new is None:
+                print(_paint("  - " + old, "31", color))
+            else:                                                          # a rewording
+                print("  ~ " + _inline(yoy.word_diff(old, new), color))
+    block("CHANGED, most changed first", d.of("changed"), changed)
+    return 0
+
+
 def _years(value: str) -> list[int]:
     try:
         return [int(v) for v in value.split(",")]
@@ -207,6 +275,16 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--data-dir", default="data", help="data folder (default ./data)")
     q.set_defaults(func=_search)
 
+    y = sub.add_parser("diff", help="year-over-year changes in a company's Risk Factors (new, removed, changed)")
+    y.add_argument("ticker", help="company ticker, e.g. NVDA")
+    y.add_argument("--from", dest="old", type=int, help="older fiscal year (default: the one before --to)")
+    y.add_argument("--to", dest="new", type=int, help="newer fiscal year (default: the latest)")
+    y.add_argument("--section", default="1A", help="section to compare (default 1A, Risk Factors)")
+    y.add_argument("--max", type=int, default=0, help="show at most N paragraphs per category (default all)")
+    y.add_argument("--summary", action="store_true", help="print only the counts")
+    y.add_argument("--data-dir", default="data", help="data folder (default ./data)")
+    y.set_defaults(func=_diff)
+
     e = sub.add_parser("evaluate", help="recall@10 and MRR of BM25 and TF-IDF on the hand-labelled queries")
     e.add_argument("--queries", default="eval/queries.json", help="labelled queries (default eval/queries.json)")
     e.add_argument("--output", default="eval/results.md", help="Markdown report to write ('' to skip)")
@@ -218,7 +296,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     for name in ("year", "section", "ticker"):
-        if hasattr(args, name):
+        if args.command == "search":
             setattr(args, name, _flatten(getattr(args, name)))
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.WARNING,
                         format="%(levelname)s %(name)s: %(message)s")
